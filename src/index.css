@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #140d09;
+    color: #faf5ee;
+  }
+}
+
+/* Reusable dark-chocolate glassmorphism & golden radiance utilities */
+.choco-canvas {
+  background-color: #140d09;
+  background-image:
+    radial-gradient(62% 48% at 88% 6%, rgba(229, 184, 105, 0.16) 0%, rgba(196, 138, 49, 0.05) 45%, transparent 75%),
+    radial-gradient(48% 42% at 8% 88%, rgba(180, 120, 42, 0.14) 0%, rgba(110, 68, 28, 0.04) 50%, transparent 78%),
+    linear-gradient(180deg, #170f0a 0%, #120b08 100%);
+  background-attachment: fixed;
+}
+
+.glass-panel {
+  background: linear-gradient(
+    145deg,
+    rgba(46, 30, 20, 0.78) 0%,
+    rgba(30, 19, 13, 0.74) 100%
+  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(229, 184, 105, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(247, 219, 160, 0.12),
+    0 12px 32px rgba(0, 0, 0, 0.32);
+}
+
+.glass-panel-subtle {
+  background: rgba(34, 22, 15, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(229, 184, 105, 0.14);
+}
+
+.glass-sidebar {
+  background: linear-gradient(
+    180deg,
+    rgba(27, 17, 11, 0.94) 0%,
+    rgba(19, 12, 8, 0.96) 100%
+  );
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border-right: 1px solid rgba(229, 184, 105, 0.16);
+}
+
+.btn-gold {
+  background: linear-gradient(135deg, #e7bf74 0%, #c99235 55%, #b57c24 100%);
+  color: #1a1008;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 220, 0.45),
+    0 6px 20px rgba(201, 146, 53, 0.28);
+}
+
+.btn-gold:hover {
+  background: linear-gradient(135deg, #f0cb84 0%, #d49e41 55%, #bf862b 100%);
+}
+
+/* Clean print rules for A4 Student ID Cards (CR80 PVC Standard) */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  html {
+    color-scheme: light;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body,
+  .choco-canvas {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+  }
+
+  .print-grid-landscape {
+    display: grid !important;
+    grid-template-columns: repeat(2, 85.6mm) !important;
+    justify-content: center !important;
+    gap: 5mm !important;
+  }
+
+  .print-grid-portrait {
+    display: grid !important;
+    grid-template-columns: repeat(3, 54mm) !important;
+    justify-content: center !important;
+    gap: 5mm !important;
+  }
+
+  .id-card-landscape {
+    width: 85.6mm !important;
+    height: 54mm !important;
+    min-height: 54mm !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .id-card-portrait {
+    width: 54mm !important;
+    height: 85.6mm !important;
+    min-height: 85.6mm !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

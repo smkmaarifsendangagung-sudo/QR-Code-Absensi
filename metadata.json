@@ -1,0 +1,6 @@
+{
+  "name": "AbsenQR Sekolah",
+  "description": "Sistem Absensi Siswa Berbasis QR Code yang cepat, responsif, dan terintegrasi dengan Supabase serta Google Sheets Batch Sync.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}
