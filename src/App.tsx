@@ -366,6 +366,7 @@ export default function App() {
                     students={students}
                     refreshToken={attendanceRefreshToken}
                     batasTerlambat={settings.batasTerlambat}
+                    namaSekolah={settings.namaSekolah}
                     onNavigate={navigate}
                   />
                 )}

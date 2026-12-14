@@ -9,6 +9,7 @@ import {
   Clock,
   CloudUpload,
   Download,
+  FileDown,
   QrCode,
   RefreshCw,
   Search,
@@ -27,6 +28,7 @@ import {
   fetchAttendanceByDate,
   recordManualAttendanceStatus,
 } from '../lib/attendanceService';
+import { loadCardTemplate } from '../lib/settingsStorage';
 import { syncDailyAttendanceToSheets } from '../lib/sheetsSync';
 import { isSheetsWebhookConfigured } from '../lib/supabase';
 import {
@@ -38,11 +40,13 @@ import {
   paginateItems,
 } from '../utils/attendanceLogic';
 import { generateAttendanceCsv } from '../utils/csvHelpers';
+import { exportDailyAttendancePdf } from '../utils/pdfReportHelpers';
 
 interface DashboardViewProps {
   students: Siswa[];
   refreshToken: number;
   batasTerlambat: string;
+  namaSekolah: string;
   onNavigate: (route: NavRoute) => void;
 }
 
@@ -67,6 +71,7 @@ export function DashboardView({
   students,
   refreshToken,
   batasTerlambat,
+  namaSekolah,
   onNavigate,
 }: DashboardViewProps) {
   const [selectedDate, setSelectedDate] = useState<string>(() =>
@@ -84,6 +89,7 @@ export function DashboardView({
   const [loadError, setLoadError] = useState<string>('');
 
   const [isSyncingSheets, setIsSyncingSheets] = useState<boolean>(false);
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [syncNotice, setSyncNotice] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -243,6 +249,51 @@ export function DashboardView({
       });
     } finally {
       setIsSyncingSheets(false);
+    }
+  };
+
+  const handleExportPdf = () => {
+    setIsExportingPdf(true);
+    setSyncNotice(null);
+    try {
+      const cardTemplate = loadCardTemplate(namaSekolah);
+      const result = exportDailyAttendancePdf({
+        namaSekolah,
+        alamatSingkat: cardTemplate.alamatSingkat,
+        kepalaSekolah: cardTemplate.kepalaSekolah,
+        logoDataUrl: cardTemplate.logoDataUrl,
+        tanggal: selectedDate,
+        batasTerlambat,
+        selectedKelas,
+        jenisFilter,
+        statusFilter,
+        searchQuery,
+        summary,
+        classBreakdown,
+        rows: filteredRows.map((row) => ({
+          nisn: row.nisn,
+          nama: row.nama,
+          kelas: row.kelas,
+          jenis_absen: row.jenis_absen,
+          waktu_scan: row.waktu_scan,
+          status: row.status,
+        })),
+      });
+
+      setSyncNotice({
+        type: 'success',
+        message: `Berhasil mengekspor rekap PDF (${result.filename}) berisi ${result.rowCount} baris data kehadiran.`,
+      });
+    } catch (err) {
+      setSyncNotice({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gagal membuat file PDF rekap absensi.',
+      });
+    } finally {
+      setIsExportingPdf(false);
     }
   };
 
@@ -637,6 +688,20 @@ export function DashboardView({
 
             <button
               type="button"
+              onClick={handleExportPdf}
+              disabled={isExportingPdf || isLoading}
+              aria-label="Ekspor rekap absensi harian ke PDF"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#E5B869]/40 bg-[#322014]/90 px-4 py-2.5 text-sm font-semibold text-[#FDECC8] transition-colors hover:bg-[#412B1B] disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              <FileDown
+                className="h-4 w-4 text-[#F3C876]"
+                aria-hidden="true"
+              />
+              <span>{isExportingPdf ? 'Membuat PDF...' : 'Export PDF'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportCsv}
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#E5B869]/28 bg-[#2A1B12]/80 px-4 py-2.5 text-sm font-semibold text-[#F7E9D4] transition-colors hover:bg-[#382419] whitespace-nowrap shrink-0"
             >
@@ -666,8 +731,10 @@ export function DashboardView({
               VITE_SHEETS_WEBHOOK_URL
             </code>
             ) belum diatur. Gunakan tombol{' '}
+            <strong className="font-medium text-[#F5E4CA]">Export PDF</strong>{' '}
+            atau{' '}
             <strong className="font-medium text-[#F5E4CA]">Export CSV</strong>{' '}
-            untuk cadangan offline atau lihat panduan setup di menu Pengaturan.
+            untuk arsip offline atau lihat panduan setup di menu Pengaturan.
           </p>
         )}
 
