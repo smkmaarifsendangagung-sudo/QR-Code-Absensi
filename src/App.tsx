@@ -3,23 +3,42 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   AlertTriangle,
   LayoutDashboard,
+  Lock,
   QrCode,
   Settings,
   Users,
 } from 'lucide-react';
-import type { AppSettings, NavRoute, Siswa } from './types/attendance';
+import type {
+  AppSettings,
+  JenisAbsen,
+  NavRoute,
+  Siswa,
+} from './types/attendance';
 import { isSupabaseConfigured } from './lib/supabase';
 import { fetchAllStudents } from './lib/attendanceService';
-import { loadSettings, saveSettings } from './lib/settingsStorage';
+import {
+  fetchCloudSchoolProfile,
+  saveCloudSchoolProfile,
+} from './lib/schoolProfileSync';
+import {
+  loadCardTemplate,
+  loadKioskLocked,
+  loadSettings,
+  saveCardTemplate,
+  saveKioskLocked,
+  saveSettings,
+} from './lib/settingsStorage';
 import {
   formatDateIndonesian,
   formatTimeDisplay,
+  getDefaultJenisAbsen,
   getLocalDateString,
 } from './utils/attendanceLogic';
 import { ScannerView } from './components/ScannerView';
 import { DashboardView } from './components/DashboardView';
 import { StudentsView } from './components/StudentsView';
 import { SettingsView } from './components/SettingsView';
+import { KioskScannerView } from './components/KioskScannerView';
 
 const ROUTE_PATHS: Record<NavRoute, string> = {
   dashboard: '/',
@@ -86,6 +105,14 @@ const NAV_ITEMS: Array<{
 ];
 
 export default function App() {
+  const [isKioskMode, setIsKioskMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const clean = window.location.pathname.replace(/\/+$/, '');
+    return clean === '/kiosk' || loadKioskLocked();
+  });
+  const [kioskJenisAbsen, setKioskJenisAbsen] = useState<JenisAbsen>(() =>
+    getDefaultJenisAbsen()
+  );
   const [activeRoute, setActiveRoute] = useState<NavRoute>(() =>
     typeof window !== 'undefined'
       ? resolveRouteFromPath(window.location.pathname)
@@ -137,6 +164,68 @@ export default function App() {
     void refreshStudents();
   }, [refreshStudents]);
 
+  // Sync school logo & settings from Supabase when deployed across multiple PCs/browsers
+  useEffect(() => {
+    let cancelled = false;
+    const syncProfile = async () => {
+      const cloud = await fetchCloudSchoolProfile();
+      if (!cloud || cancelled) return;
+
+      setSettings((prev) => {
+        const next: AppSettings = {
+          namaSekolah: cloud.nama_sekolah ?? prev.namaSekolah,
+          batasTerlambat: cloud.batas_terlambat ?? prev.batasTerlambat,
+          soundEnabled: prev.soundEnabled,
+          logoDataUrl:
+            cloud.logo_data_url !== undefined
+              ? cloud.logo_data_url
+              : prev.logoDataUrl,
+          kioskPin: prev.kioskPin,
+        };
+        return saveSettings(next);
+      });
+
+      if (
+        cloud.alamat_singkat !== undefined ||
+        cloud.kepala_sekolah !== undefined ||
+        cloud.logo_data_url !== undefined ||
+        cloud.nama_sekolah !== undefined
+      ) {
+        const currentCard = loadCardTemplate();
+        saveCardTemplate({
+          ...currentCard,
+          namaSekolah: cloud.nama_sekolah ?? currentCard.namaSekolah,
+          alamatSingkat: cloud.alamat_singkat ?? currentCard.alamatSingkat,
+          kepalaSekolah: cloud.kepala_sekolah ?? currentCard.kepalaSekolah,
+          logoDataUrl:
+            cloud.logo_data_url !== undefined
+              ? cloud.logo_data_url
+              : currentCard.logoDataUrl,
+        });
+      }
+    };
+    void syncProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Update browser tab icon when school logo is set
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (settings.logoDataUrl) {
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+      }
+      link.href = settings.logoDataUrl;
+    } else if (link) {
+      link.remove();
+    }
+  }, [settings.logoDataUrl]);
+
   const navigate = useCallback((route: NavRoute) => {
     setActiveRoute(route);
     const targetPath = ROUTE_PATHS[route];
@@ -146,10 +235,35 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
 
-  const handleSaveSettings = (next: AppSettings) => {
-    const saved = saveSettings(next);
-    setSettings(saved);
-  };
+  const handleSaveSettings = useCallback(
+    async (next: AppSettings): Promise<{ cloudSynced: boolean }> => {
+      const saved = saveSettings(next);
+      setSettings(saved);
+      const res = await saveCloudSchoolProfile({
+        nama_sekolah: saved.namaSekolah,
+        batas_terlambat: saved.batasTerlambat,
+        logo_data_url: saved.logoDataUrl,
+      });
+      return { cloudSynced: res.synced };
+    },
+    []
+  );
+
+  const handleLogoChange = useCallback(
+    async (logoDataUrl: string | null): Promise<{ cloudSynced: boolean }> => {
+      let savedLogo: string | null = logoDataUrl;
+      setSettings((prev) => {
+        const saved = saveSettings({ ...prev, logoDataUrl });
+        savedLogo = saved.logoDataUrl;
+        return saved;
+      });
+      const res = await saveCloudSchoolProfile({
+        logo_data_url: savedLogo,
+      });
+      return { cloudSynced: res.synced };
+    },
+    []
+  );
 
   const handleToggleSound = () => {
     const next = saveSettings({
@@ -168,9 +282,39 @@ export default function App() {
     setAttendanceRefreshToken((prev) => prev + 1);
   }, [refreshStudents]);
 
+  const handleEnterKioskMode = useCallback((mode?: JenisAbsen) => {
+    setKioskJenisAbsen(mode ?? getDefaultJenisAbsen());
+    saveKioskLocked(true);
+    setIsKioskMode(true);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleUnlockKiosk = useCallback(() => {
+    saveKioskLocked(false);
+    setIsKioskMode(false);
+    if (window.location.pathname.replace(/\/+$/, '') === '/kiosk') {
+      window.history.replaceState({}, '', '/scanner');
+      setActiveRoute('scanner');
+    }
+  }, []);
+
   const activeMeta =
     NAV_ITEMS.find((item) => item.id === activeRoute) ?? NAV_ITEMS[0];
   const todayLabel = formatDateIndonesian(getLocalDateString());
+
+  if (isKioskMode) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <KioskScannerView
+          settings={settings}
+          jenisAbsen={kioskJenisAbsen}
+          onToggleSound={handleToggleSound}
+          onAttendanceRecorded={handleAttendanceRecorded}
+          onUnlockKiosk={handleUnlockKiosk}
+        />
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
@@ -178,11 +322,21 @@ export default function App() {
         {/* Desktop Left Sidebar (260px Velvety Espresso Glass) */}
         <aside className="glass-sidebar hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[260px] lg:shrink-0 lg:flex-col lg:justify-between print:hidden">
           <div>
-            {/* Single-line Brand Wordmark */}
+            {/* Single-line Brand Wordmark + School Logo Space */}
             <div className="flex h-16 items-center gap-3 border-b border-[#E5B869]/15 px-5">
-              <div className="btn-gold flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
-                <QrCode className="h-5 w-5" aria-hidden="true" />
-              </div>
+              {settings.logoDataUrl ? (
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E5B869]/45 bg-[#FFFDF8] p-1 shadow-[0_4px_14px_rgba(229,184,105,0.2)]">
+                  <img
+                    src={settings.logoDataUrl}
+                    alt={`Logo ${settings.namaSekolah}`}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="btn-gold flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+                  <QrCode className="h-5 w-5" aria-hidden="true" />
+                </div>
+              )}
               <span className="truncate text-base font-bold tracking-wide text-[#FDF6EC] whitespace-nowrap">
                 AbsenQR Sekolah
               </span>
@@ -246,11 +400,21 @@ export default function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Mobile Compact Sticky Top Bar (52px) */}
           <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-3 border-b border-[#E5B869]/18 bg-[#1A110B]/90 px-4 text-[#FAF5EE] backdrop-blur-xl lg:hidden print:hidden">
-            <div className="flex min-w-0 items-center gap-2">
-              <QrCode
-                className="h-5 w-5 shrink-0 text-[#F0C778]"
-                aria-hidden="true"
-              />
+            <div className="flex min-w-0 items-center gap-2.5">
+              {settings.logoDataUrl ? (
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E5B869]/45 bg-[#FFFDF8] p-0.5">
+                  <img
+                    src={settings.logoDataUrl}
+                    alt={`Logo ${settings.namaSekolah}`}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <QrCode
+                  className="h-5 w-5 shrink-0 text-[#F0C778]"
+                  aria-hidden="true"
+                />
+              )}
               <span className="truncate text-sm font-bold tracking-wide whitespace-nowrap">
                 {settings.namaSekolah}
               </span>
@@ -289,6 +453,15 @@ export default function App() {
                   <span>Buka Scanner</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => handleEnterKioskMode()}
+                aria-label="Kunci layar ke Mode Kiosk Siswa"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#E5B869]/32 bg-[#2B1C13] px-3.5 text-sm font-semibold text-[#FDECC8] transition-colors hover:bg-[#3B271B] whitespace-nowrap shrink-0"
+              >
+                <Lock className="h-4 w-4 text-[#F2C97D]" aria-hidden="true" />
+                <span>Mode Kiosk</span>
+              </button>
             </div>
           </header>
 
@@ -367,6 +540,7 @@ export default function App() {
                     refreshToken={attendanceRefreshToken}
                     batasTerlambat={settings.batasTerlambat}
                     namaSekolah={settings.namaSekolah}
+                    logoDataUrl={settings.logoDataUrl}
                     onNavigate={navigate}
                   />
                 )}
@@ -376,6 +550,7 @@ export default function App() {
                     settings={settings}
                     onToggleSound={handleToggleSound}
                     onAttendanceRecorded={handleAttendanceRecorded}
+                    onEnterKioskMode={handleEnterKioskMode}
                   />
                 )}
 
@@ -384,6 +559,8 @@ export default function App() {
                     students={students}
                     isLoading={isLoadingStudents}
                     namaSekolah={settings.namaSekolah}
+                    logoDataUrl={settings.logoDataUrl}
+                    onLogoChange={handleLogoChange}
                     onStudentsChanged={refreshStudents}
                   />
                 )}
@@ -392,6 +569,7 @@ export default function App() {
                   <SettingsView
                     settings={settings}
                     onSaveSettings={handleSaveSettings}
+                    onLogoChange={handleLogoChange}
                     onDataReset={handleDataReset}
                   />
                 )}

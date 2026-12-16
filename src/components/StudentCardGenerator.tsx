@@ -19,11 +19,17 @@ import {
   loadCardTemplate,
   saveCardTemplate,
 } from '../lib/settingsStorage';
+import { saveCloudSchoolProfile } from '../lib/schoolProfileSync';
+import { processSchoolLogoFile } from '../utils/logoImageHelper';
 import { StudentIdCard } from './StudentIdCard';
 
 interface StudentCardGeneratorProps {
   students: Siswa[];
   schoolName: string;
+  schoolLogoUrl: string | null;
+  onSchoolLogoChange: (
+    logoDataUrl: string | null
+  ) => Promise<{ cloudSynced: boolean }>;
   initialSelectedStudentId?: string | null;
 }
 
@@ -37,10 +43,12 @@ const ACCENT_PRESETS: Array<{ label: string; color: string; gold: string }> = [
 export function StudentCardGenerator({
   students,
   schoolName,
+  schoolLogoUrl,
+  onSchoolLogoChange,
   initialSelectedStudentId,
 }: StudentCardGeneratorProps) {
   const [template, setTemplate] = useState<StudentCardTemplate>(() =>
-    loadCardTemplate(schoolName)
+    loadCardTemplate(schoolName, schoolLogoUrl)
   );
   const [selectedKelas, setSelectedKelas] = useState<string>('SEMUA');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -60,10 +68,26 @@ export function StudentCardGenerator({
     }
   }, [initialSelectedStudentId]);
 
+  useEffect(() => {
+    setTemplate((prev) => {
+      if (prev.logoDataUrl === schoolLogoUrl) return prev;
+      return saveCardTemplate({ ...prev, logoDataUrl: schoolLogoUrl });
+    });
+  }, [schoolLogoUrl]);
+
   const updateTemplate = (patch: Partial<StudentCardTemplate>) => {
     setTemplate((prev) => {
-      const next = { ...prev, ...patch };
-      return saveCardTemplate(next);
+      const next = saveCardTemplate({ ...prev, ...patch });
+      if (
+        patch.alamatSingkat !== undefined ||
+        patch.kepalaSekolah !== undefined
+      ) {
+        void saveCloudSchoolProfile({
+          alamat_singkat: next.alamatSingkat,
+          kepala_sekolah: next.kepalaSekolah,
+        });
+      }
+      return next;
     });
   };
 
@@ -116,42 +140,23 @@ export function StudentCardGenerator({
     setSelectedIds(new Set());
   };
 
-  const handleLogoUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     setLogoError('');
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setLogoError('File logo harus berupa gambar (PNG, JPG, WebP, atau SVG).');
-      return;
+
+    try {
+      const pngDataUrl = await processSchoolLogoFile(file);
+      updateTemplate({ logoDataUrl: pngDataUrl });
+      await onSchoolLogoChange(pngDataUrl);
+    } catch (err) {
+      setLogoError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal memproses file gambar logo.'
+      );
     }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-
-      // Downscale bitmap logos to max 220px so localStorage remains fast and under quota
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = 220;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          updateTemplate({ logoDataUrl: canvas.toDataURL('image/png') });
-        } else {
-          updateTemplate({ logoDataUrl: dataUrl });
-        }
-      };
-      img.onerror = () => {
-        setLogoError('Gagal memproses file gambar logo.');
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
   };
 
   const handlePrint = () => {
@@ -277,7 +282,7 @@ export function StudentCardGenerator({
                   ref={fileInputRef}
                   type="file"
                   accept="image/*"
-                  onChange={handleLogoUpload}
+                  onChange={(e) => void handleLogoUpload(e)}
                   aria-label="Upload logo sekolah"
                   className="hidden"
                 />
@@ -297,7 +302,10 @@ export function StudentCardGenerator({
                 {template.logoDataUrl && (
                   <button
                     type="button"
-                    onClick={() => updateTemplate({ logoDataUrl: null })}
+                    onClick={() => {
+                      updateTemplate({ logoDataUrl: null });
+                      void onSchoolLogoChange(null);
+                    }}
                     className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-red-400/25 bg-red-950/40 px-3 text-xs font-medium text-red-200 hover:bg-red-950/70"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

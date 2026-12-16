@@ -31,6 +31,8 @@ interface StudentsViewProps {
   students: Siswa[];
   isLoading: boolean;
   namaSekolah: string;
+  logoDataUrl: string | null;
+  onLogoChange: (logoDataUrl: string | null) => Promise<{ cloudSynced: boolean }>;
   onStudentsChanged: () => Promise<void>;
 }
 
@@ -58,6 +60,8 @@ export function StudentsView({
   students,
   isLoading,
   namaSekolah,
+  logoDataUrl,
+  onLogoChange,
   onStudentsChanged,
 }: StudentsViewProps) {
   const [activeTab, setActiveTab] = useState<StudentModuleTab>('direktori');
@@ -601,6 +605,8 @@ export function StudentsView({
         <StudentCardGenerator
           students={students}
           schoolName={namaSekolah}
+          schoolLogoUrl={logoDataUrl}
+          onSchoolLogoChange={onLogoChange}
           initialSelectedStudentId={focusedCardStudentId}
         />
       )}

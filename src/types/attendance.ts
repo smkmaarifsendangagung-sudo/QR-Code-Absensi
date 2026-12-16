@@ -50,6 +50,8 @@ export interface AppSettings {
   namaSekolah: string;
   batasTerlambat: string; // HH:mm format, e.g. "07:15"
   soundEnabled: boolean;
+  logoDataUrl: string | null;
+  kioskPin: string;
 }
 
 export interface ScanFeedback {

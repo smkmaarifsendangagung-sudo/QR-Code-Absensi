@@ -47,6 +47,7 @@ interface DashboardViewProps {
   refreshToken: number;
   batasTerlambat: string;
   namaSekolah: string;
+  logoDataUrl: string | null;
   onNavigate: (route: NavRoute) => void;
 }
 
@@ -72,6 +73,7 @@ export function DashboardView({
   refreshToken,
   batasTerlambat,
   namaSekolah,
+  logoDataUrl,
   onNavigate,
 }: DashboardViewProps) {
   const [selectedDate, setSelectedDate] = useState<string>(() =>
@@ -256,12 +258,12 @@ export function DashboardView({
     setIsExportingPdf(true);
     setSyncNotice(null);
     try {
-      const cardTemplate = loadCardTemplate(namaSekolah);
+      const cardTemplate = loadCardTemplate(namaSekolah, logoDataUrl);
       const result = exportDailyAttendancePdf({
         namaSekolah,
         alamatSingkat: cardTemplate.alamatSingkat,
         kepalaSekolah: cardTemplate.kepalaSekolah,
-        logoDataUrl: cardTemplate.logoDataUrl,
+        logoDataUrl: logoDataUrl ?? cardTemplate.logoDataUrl,
         tanggal: selectedDate,
         batasTerlambat,
         selectedKelas,

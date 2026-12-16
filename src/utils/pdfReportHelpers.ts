@@ -10,6 +10,10 @@ import {
   formatTimeDisplay,
   type ClassAttendanceSummary,
 } from './attendanceLogic';
+import {
+  extractPngDimensions,
+  fitBoxPreserveAspect,
+} from './logoImageHelper';
 
 export interface AttendancePdfRow {
   nisn: string;
@@ -196,7 +200,20 @@ export function createDailyAttendancePdfDoc(
   if (options.logoDataUrl && options.logoDataUrl.startsWith('data:image/')) {
     try {
       const fmt = getLogoImageFormat(options.logoDataUrl);
-      doc.addImage(options.logoDataUrl, fmt, marginX, cursorY - 2, 16, 16);
+      const dims =
+        fmt === 'PNG' ? extractPngDimensions(options.logoDataUrl) : null;
+      const box = dims
+        ? fitBoxPreserveAspect(dims.width, dims.height, 16, 16)
+        : { width: 16, height: 16, offsetX: 0, offsetY: 0 };
+
+      doc.addImage(
+        options.logoDataUrl,
+        fmt,
+        marginX + box.offsetX,
+        cursorY - 2 + box.offsetY,
+        box.width,
+        box.height
+      );
       hasLogo = true;
     } catch {
       hasLogo = false;

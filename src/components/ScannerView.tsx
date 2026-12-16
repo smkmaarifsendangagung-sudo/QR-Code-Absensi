@@ -9,6 +9,7 @@ import {
   Clock,
   Info,
   Keyboard,
+  Lock,
   QrCode,
   Volume2,
   VolumeX,
@@ -22,15 +23,20 @@ import { recordAttendanceScan } from '../lib/attendanceService';
 import {
   formatTimeDisplay,
   getDefaultJenisAbsen,
-  normalizeNisn,
   SCAN_COOLDOWN_MS,
 } from '../utils/attendanceLogic';
 import { playScanBeep } from '../utils/audioFeedback';
+import {
+  extractNisnFromQrPayload,
+  isPrintableScannerChar,
+  shouldIgnoreGlobalKeyTarget,
+} from '../utils/scannerPayload';
 
 interface ScannerViewProps {
   settings: AppSettings;
   onToggleSound: () => void;
   onAttendanceRecorded: () => void;
+  onEnterKioskMode: (mode: JenisAbsen) => void;
 }
 
 const QR_READER_ELEMENT_ID = 'absenqr-camera-viewport';
@@ -39,6 +45,7 @@ export function ScannerView({
   settings,
   onToggleSound,
   onAttendanceRecorded,
+  onEnterKioskMode,
 }: ScannerViewProps) {
   const [jenisAbsen, setJenisAbsen] = useState<JenisAbsen>(() =>
     getDefaultJenisAbsen()
@@ -61,6 +68,8 @@ export function ScannerView({
   const jenisAbsenRef = useRef<JenisAbsen>(jenisAbsen);
   const settingsRef = useRef<AppSettings>(settings);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
+  const globalKeyBufferRef = useRef<string>('');
+  const globalKeyLastAtRef = useRef<number>(0);
 
   useEffect(() => {
     jenisAbsenRef.current = jenisAbsen;
@@ -113,7 +122,7 @@ export function ScannerView({
 
   const processNisnScan = useCallback(
     async (rawNisn: string, source: 'camera' | 'manual') => {
-      const cleaned = normalizeNisn(rawNisn);
+      const cleaned = extractNisnFromQrPayload(rawNisn);
       if (!cleaned) {
         setLatestFeedback({
           id: `err-${Date.now()}`,
@@ -270,6 +279,44 @@ export function ScannerView({
     }
   }, [processNisnScan, stopCameraSafely]);
 
+  // Global Hardware USB / Wireless 2D QR Scanner Listener
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        shouldIgnoreGlobalKeyTarget(
+          target?.tagName,
+          Boolean(target?.isContentEditable)
+        )
+      ) {
+        return;
+      }
+
+      const now = Date.now();
+      if (now - globalKeyLastAtRef.current > 400) {
+        globalKeyBufferRef.current = '';
+      }
+      globalKeyLastAtRef.current = now;
+
+      if (e.key === 'Enter') {
+        const buffered = globalKeyBufferRef.current;
+        globalKeyBufferRef.current = '';
+        if (buffered.trim().length >= 4) {
+          e.preventDefault();
+          void processNisnScan(buffered, 'manual');
+        }
+        return;
+      }
+
+      if (isPrintableScannerChar(e.key)) {
+        globalKeyBufferRef.current += e.key;
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [processNisnScan]);
+
   const handleManualSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const value = manualNisn;
@@ -306,34 +353,49 @@ export function ScannerView({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={onToggleSound}
-              aria-label={
-                settings.soundEnabled
-                  ? 'Matikan suara beep scanner'
-                  : 'Aktifkan suara beep scanner'
-              }
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#E5B869]/24 bg-[#261810]/85 px-3 py-2 text-xs font-medium text-[#F2E2CC] transition-colors hover:bg-[#362318] sm:text-sm whitespace-nowrap shrink-0"
-            >
-              {settings.soundEnabled ? (
-                <>
-                  <Volume2
-                    className="h-4 w-4 text-[#F2C97D]"
-                    aria-hidden="true"
-                  />
-                  <span>Suara Aktif</span>
-                </>
-              ) : (
-                <>
-                  <VolumeX
-                    className="h-4 w-4 text-[#9B8570]"
-                    aria-hidden="true"
-                  />
-                  <span>Suara Mati</span>
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void stopCameraSafely();
+                  onEnterKioskMode(jenisAbsen);
+                }}
+                aria-label="Aktifkan Mode Kiosk Siswa (Kunci Menu Aplikasi)"
+                className="btn-gold inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-transform active:scale-[0.98] sm:text-sm whitespace-nowrap shrink-0"
+              >
+                <Lock className="h-4 w-4" aria-hidden="true" />
+                <span>Mode Kiosk Siswa</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleSound}
+                aria-label={
+                  settings.soundEnabled
+                    ? 'Matikan suara beep scanner'
+                    : 'Aktifkan suara beep scanner'
+                }
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#E5B869]/24 bg-[#261810]/85 px-3 py-2 text-xs font-medium text-[#F2E2CC] transition-colors hover:bg-[#362318] sm:text-sm whitespace-nowrap shrink-0"
+              >
+                {settings.soundEnabled ? (
+                  <>
+                    <Volume2
+                      className="h-4 w-4 text-[#F2C97D]"
+                      aria-hidden="true"
+                    />
+                    <span>Suara Aktif</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX
+                      className="h-4 w-4 text-[#9B8570]"
+                      aria-hidden="true"
+                    />
+                    <span>Suara Mati</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           <div

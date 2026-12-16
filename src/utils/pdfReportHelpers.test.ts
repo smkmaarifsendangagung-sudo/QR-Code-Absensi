@@ -140,3 +140,44 @@ test('createDailyAttendancePdfDoc outputs a valid non-empty PDF binary with mult
     '65 rows + class breakdown should span multiple A4 pages'
   );
 });
+
+test('createDailyAttendancePdfDoc cleanly embeds a PNG school logo without throwing', () => {
+  // Valid 1x1 gold PNG (68 bytes)
+  const validPngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+  const baseOptions = {
+    namaSekolah: "SMK Ma'arif 1 Sendang Agung",
+    alamatSingkat: 'Sendang Agung, Lampung Tengah',
+    tanggal: '2026-12-14',
+    batasTerlambat: '07:15',
+    selectedKelas: 'X TKJ 1',
+    jenisFilter: 'SEMUA' as const,
+    statusFilter: 'SEMUA' as const,
+    summary: {
+      totalSiswa: 1,
+      hadir: 1,
+      terlambat: 0,
+      izinSakit: 0,
+      alpa: 0,
+      belumAbsen: 0,
+      persentaseHadir: 100,
+    },
+    classBreakdown: [],
+    rows: [],
+    generatedAt: new Date(2026, 11, 14, 8, 0, 0),
+  };
+
+  const withoutLogo = createDailyAttendancePdfDoc(baseOptions).output(
+    'arraybuffer'
+  );
+  const withLogo = createDailyAttendancePdfDoc({
+    ...baseOptions,
+    logoDataUrl: validPngDataUrl,
+  }).output('arraybuffer');
+
+  assert.ok(
+    withLogo.byteLength > withoutLogo.byteLength,
+    'PDF with embedded PNG logo should include image XObject bytes'
+  );
+});

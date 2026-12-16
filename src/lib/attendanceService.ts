@@ -568,7 +568,7 @@ export async function recordAttendanceScan(params: {
   try {
     const { data: siswaData, error: siswaErr } = await supabase
       .from('siswa')
-      .select('id, nisn, nama, kelas, jurusan')
+      .select('*')
       .eq('nisn', cleanNisn)
       .maybeSingle();
 
@@ -584,7 +584,7 @@ export async function recordAttendanceScan(params: {
       };
     }
 
-    const siswa = siswaData as Siswa;
+    const siswa = normalizeSiswaRow(siswaData as Record<string, unknown>);
 
     const { data: insertedData, error: insertErr } = await supabase
       .from('absensi')

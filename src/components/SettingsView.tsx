@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -6,17 +6,22 @@ import {
   Copy,
   Database,
   FileSpreadsheet,
+  ImagePlus,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Save,
+  Trash2,
 } from 'lucide-react';
 import type { AppSettings } from '../types/attendance';
 import { getEnvDiagnostics, isSupabaseConfigured } from '../lib/supabase';
 import { resetDemoData, testSupabaseConnection } from '../lib/attendanceService';
+import { processSchoolLogoFile } from '../utils/logoImageHelper';
 
 interface SettingsViewProps {
   settings: AppSettings;
-  onSaveSettings: (next: AppSettings) => void;
+  onSaveSettings: (next: AppSettings) => Promise<{ cloudSynced: boolean }>;
+  onLogoChange: (logoDataUrl: string | null) => Promise<{ cloudSynced: boolean }>;
   onDataReset: () => Promise<void>;
 }
 
@@ -44,7 +49,18 @@ CREATE TABLE IF NOT EXISTS public.absensi (
   CONSTRAINT absensi_unique_harian UNIQUE (nisn, tanggal, jenis_absen)
 );
 
--- 3. Indeks untuk performa cepat pada 500–800+ siswa
+-- 3. Tabel Profil & Logo Sekolah (Sinkronisasi Antar-PC setelah Deploy)
+CREATE TABLE IF NOT EXISTS public.pengaturan_sekolah (
+  id text PRIMARY KEY DEFAULT 'default',
+  nama_sekolah text NOT NULL,
+  batas_terlambat text NOT NULL DEFAULT '07:15',
+  logo_data_url text,
+  alamat_singkat text,
+  kepala_sekolah text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- 4. Indeks untuk performa cepat pada 500–800+ siswa
 CREATE INDEX IF NOT EXISTS idx_absensi_tanggal ON public.absensi (tanggal);
 CREATE INDEX IF NOT EXISTS idx_siswa_kelas ON public.siswa (kelas);`;
 
@@ -72,6 +88,7 @@ const APPS_SCRIPT_SNIPPET = `function doPost(e) {
 export function SettingsView({
   settings,
   onSaveSettings,
+  onLogoChange,
   onDataReset,
 }: SettingsViewProps) {
   const [namaSekolah, setNamaSekolah] = useState<string>(settings.namaSekolah);
@@ -81,7 +98,31 @@ export function SettingsView({
   const [soundEnabled, setSoundEnabled] = useState<boolean>(
     settings.soundEnabled
   );
-  const [savedNotice, setSavedNotice] = useState<boolean>(false);
+  const [logoDataUrl, setLogoDataUrl] = useState<string | null>(
+    settings.logoDataUrl
+  );
+  const [kioskPin, setKioskPin] = useState<string>(settings.kioskPin);
+  const [isProcessingLogo, setIsProcessingLogo] = useState<boolean>(false);
+  const [logoStatus, setLogoStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string>('');
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setNamaSekolah(settings.namaSekolah);
+    setBatasTerlambat(settings.batasTerlambat);
+    setSoundEnabled(settings.soundEnabled);
+    setLogoDataUrl(settings.logoDataUrl);
+    setKioskPin(settings.kioskPin);
+  }, [
+    settings.namaSekolah,
+    settings.batasTerlambat,
+    settings.soundEnabled,
+    settings.logoDataUrl,
+    settings.kioskPin,
+  ]);
 
   const [isTestingDb, setIsTestingDb] = useState<boolean>(false);
   const [dbTestResult, setDbTestResult] = useState<{
@@ -94,15 +135,61 @@ export function SettingsView({
 
   const diagnostics = getEnvDiagnostics();
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    onSaveSettings({
+    const res = await onSaveSettings({
       namaSekolah,
       batasTerlambat,
       soundEnabled,
+      logoDataUrl,
+      kioskPin,
     });
-    setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 3000);
+    setSavedNotice(
+      res.cloudSynced
+        ? 'Pengaturan & logo tersimpan ke perangkat dan Supabase.'
+        : 'Pengaturan disimpan di perangkat.'
+    );
+    window.setTimeout(() => setSavedNotice(''), 3500);
+  };
+
+  const handleLogoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsProcessingLogo(true);
+    setLogoStatus(null);
+    try {
+      const processedPng = await processSchoolLogoFile(file);
+      setLogoDataUrl(processedPng);
+      const syncRes = await onLogoChange(processedPng);
+      setLogoStatus({
+        type: 'success',
+        message: syncRes.cloudSynced
+          ? 'Logo sekolah aktif di header aplikasi, PDF & kartu (tersinkron ke Supabase).'
+          : 'Logo sekolah aktif di header aplikasi, laporan PDF & kartu pelajar.',
+      });
+    } catch (err) {
+      setLogoStatus({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gagal memproses file logo sekolah.',
+      });
+    } finally {
+      setIsProcessingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setLogoDataUrl(null);
+    setLogoStatus(null);
+    await onLogoChange(null);
+    setLogoStatus({
+      type: 'success',
+      message: 'Logo sekolah dihapus dan dikembalikan ke ikon bawaan.',
+    });
   };
 
   const handleTestSupabase = async () => {
@@ -143,7 +230,89 @@ export function SettingsView({
             pada halaman Scanner QR serta cetakan kartu QR.
           </p>
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+            {/* Upload Logo Sekolah untuk Space Logo Aplikasi & PDF */}
+            <div className="rounded-xl border border-[#E5B869]/22 bg-[#18100B]/75 p-4">
+              <span className="block text-xs font-semibold text-[#DEC9B0]">
+                Logo Sekolah (Header Aplikasi, Laporan PDF & Kartu Pelajar)
+              </span>
+              <p className="mt-0.5 text-[11px] text-[#A8927D]">
+                Format PNG/JPG/WebP/SVG otomatis dioptimalkan menjadi aset
+                portabel agar tampil tajam & stabil setelah aplikasi di-deploy.
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-3.5">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[#E5B869]/35 bg-[#FFFDF8] p-1.5 shadow-inner">
+                  {logoDataUrl ? (
+                    <img
+                      src={logoDataUrl}
+                      alt={`Pratinjau logo ${namaSekolah}`}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <QrCode
+                      className="h-7 w-7 text-[#8F6526]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={logoInputRef}
+                    id="setting-upload-logo"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml,image/*"
+                    onChange={(e) => void handleLogoUpload(e)}
+                    aria-label="Upload logo sekolah untuk aplikasi dan PDF"
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isProcessingLogo}
+                    onClick={() => logoInputRef.current?.click()}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#E5B869]/35 bg-[#2B1C13] px-3.5 text-xs font-semibold text-[#FDECC8] transition-colors hover:bg-[#3A271B] disabled:opacity-60"
+                  >
+                    <ImagePlus
+                      className="h-4 w-4 text-[#F2C97D]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {isProcessingLogo
+                        ? 'Memproses Logo...'
+                        : logoDataUrl
+                          ? 'Ganti Logo Sekolah'
+                          : 'Upload Logo Sekolah'}
+                    </span>
+                  </button>
+
+                  {logoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveLogo()}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-red-400/28 bg-red-950/45 px-3 text-xs font-medium text-red-200 transition-colors hover:bg-red-950/75"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {logoStatus && (
+                <p
+                  role="status"
+                  className={`mt-2.5 text-xs font-medium ${
+                    logoStatus.type === 'success'
+                      ? 'text-emerald-400'
+                      : 'text-red-300'
+                  }`}
+                >
+                  {logoStatus.message}
+                </p>
+              )}
+            </div>
+
             <div>
               <label
                 htmlFor="setting-nama-sekolah"
@@ -157,7 +326,7 @@ export function SettingsView({
                 required
                 value={namaSekolah}
                 onChange={(e) => setNamaSekolah(e.target.value)}
-                placeholder="Contoh: SMK Ma'arif Sendangagung"
+                placeholder="Contoh: SMK Ma'arif 1 Sendang Agung"
                 className="mt-1 min-h-[46px] w-full rounded-xl border border-[#E5B869]/24 bg-[#140C08]/90 px-3.5 text-sm text-[#FFF8EE] placeholder:text-[#8A735F] focus:border-[#E5B869] focus:outline-none"
               />
             </div>
@@ -183,6 +352,34 @@ export function SettingsView({
                   TERLAMBAT
                 </strong>
                 .
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="setting-kiosk-pin"
+                className="block text-xs font-semibold text-[#DEC9B0]"
+              >
+                PIN Keluar Mode Kiosk (4–8 Angka)
+              </label>
+              <input
+                id="setting-kiosk-pin"
+                type="text"
+                inputMode="numeric"
+                pattern="\d{4,8}"
+                maxLength={8}
+                required
+                value={kioskPin}
+                onChange={(e) =>
+                  setKioskPin(e.target.value.replace(/\D+/g, '').slice(0, 8))
+                }
+                placeholder="1234"
+                className="mt-1 min-h-[46px] w-full max-w-[200px] rounded-xl border border-[#E5B869]/24 bg-[#140C08]/90 px-3.5 font-mono text-sm tracking-[0.2em] text-[#FFF8EE] tabular-nums focus:border-[#E5B869] focus:outline-none"
+              />
+              <p className="mt-1 text-xs text-[#A8927D]">
+                Digunakan petugas saat membuka kembali menu admin dari layar
+                Kiosk Siswa (default:{' '}
+                <code className="font-mono text-[#F2C97D]">1234</code>).
               </p>
             </div>
 
@@ -221,7 +418,7 @@ export function SettingsView({
                   className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-400"
                 >
                   <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  Pengaturan disimpan
+                  {savedNotice}
                 </span>
               )}
             </div>
